@@ -1,0 +1,75 @@
+version: "3.9"
+
+services:
+  # ── API ─────────────────────────────────────────────────────────────────────
+  api:
+    build: .
+    container_name: glosa_guard_api
+    ports:
+      - "8000:8000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://glosa:glosa123@db:5432/glosadb
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_KEY=${SUPABASE_KEY}
+      - SUPABASE_SERVICE_KEY=${SUPABASE_SERVICE_KEY}
+      - SECRET_KEY=${SECRET_KEY:-dev-secret-mude-em-producao}
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/1
+      - ENVIRONMENT=development
+      - DEBUG=true
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    volumes:
+      - ./app:/app/app   # hot reload em dev
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # ── Worker Celery ────────────────────────────────────────────────────────────
+  worker:
+    build: .
+    container_name: glosa_guard_worker
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://glosa:glosa123@db:5432/glosadb
+      - REDIS_URL=redis://redis:6379/0
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/1
+    depends_on:
+      - db
+      - redis
+    command: celery -A app.workers.tasks.celery_app worker --loglevel=info --concurrency=2
+
+  # ── PostgreSQL ────────────────────────────────────────────────────────────────
+  db:
+    image: postgres:16-alpine
+    container_name: glosa_guard_db
+    environment:
+      POSTGRES_USER: glosa
+      POSTGRES_PASSWORD: glosa123
+      POSTGRES_DB: glosadb
+    ports:
+      - "5433:5432"    # 5433 para não conflitar com postgres local
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U glosa -d glosadb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ── Redis ─────────────────────────────────────────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    container_name: glosa_guard_redis
+    ports:
+      - "6380:6379"    # 6380 para não conflitar com redis local
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  postgres_data:
